@@ -172,6 +172,63 @@ Client::onMessage($clientConnection, serialize([
 expect(count($callbackMessages) === 2 && $callbackMessages[1][1] instanceof IntegrationPayload, 'Tunnel client opt-in must preserve trusted object responses.');
 expect(file_exists($markerPath), 'Trusted Tunnel object response should retain legacy wakeup behavior.');
 
+$clientEventsProperty = new ReflectionProperty(Client::class, 'events');
+$clientQueuesProperty = new ReflectionProperty(Client::class, 'queues');
+$autoReserveQueuesProperty = new ReflectionProperty(Client::class, 'autoReserveQueues');
+$clientEventsProperty->setValue(null, ['reconnected-events' => static fn () => null]);
+$clientQueuesProperty->setValue(null, ['reconnected-jobs' => static fn () => null]);
+$autoReserveQueuesProperty->setValue(null, ['reconnected-jobs' => true]);
+$clientConnection->sent = [];
+Client::allowObjectSerialization(false);
+Client::onConnect();
+$initialConnectMessages = array_map(
+    static fn (string $message): mixed => unserialize($message, ['allowed_classes' => false]),
+    $clientConnection->sent,
+);
+expect(
+    $initialConnectMessages === [['type' => 'subscribe', 'channels' => ['reconnected-events']]],
+    'Initial connection must not duplicate queue watch or reservation requests.',
+);
+
+$clientConnection->sent = [];
+Client::onClose();
+$clientConnectionProperty->setValue(null, $clientConnection);
+Client::onConnect();
+$reconnectedMessages = array_map(
+    static fn (string $message): mixed => unserialize($message, ['allowed_classes' => false]),
+    $clientConnection->sent,
+);
+expect(
+    $reconnectedMessages === [
+        ['type' => 'subscribe', 'channels' => ['reconnected-events']],
+        ['type' => 'watch', 'channels' => ['reconnected-jobs']],
+        ['type' => 'reserve'],
+    ],
+    'Tunnel reconnect must restore event subscriptions and auto-reserved queue watches.',
+);
+
+$clientEventsProperty->setValue(null, []);
+$clientQueuesProperty->setValue(null, ['manual-jobs' => static fn () => null]);
+$autoReserveQueuesProperty->setValue(null, ['manual-jobs' => false]);
+$clientConnection->sent = [];
+Client::onClose();
+$clientConnectionProperty->setValue(null, $clientConnection);
+Client::onConnect();
+$manualWatchMessages = array_map(
+    static fn (string $message): mixed => unserialize($message, ['allowed_classes' => false]),
+    $clientConnection->sent,
+);
+expect(
+    $manualWatchMessages === [['type' => 'watch', 'channels' => ['manual-jobs']]],
+    'Tunnel reconnect must preserve manual reservation mode.',
+);
+$clientEventsProperty->setValue(null, []);
+$clientQueuesProperty->setValue(null, []);
+$autoReserveQueuesProperty->setValue(null, []);
+$clientConnectionProperty->setValue(null, null);
+$clientConnection->sent = [];
+\localzet\Timer::delAll();
+
 $debugLogPath = sys_get_temp_dir() . '/tunnel-debug-' . bin2hex(random_bytes(8)) . '.log';
 $clientDebugProperty = new ReflectionProperty(Client::class, 'debug');
 $previousLogFile = LocalzetServer::$logFile;

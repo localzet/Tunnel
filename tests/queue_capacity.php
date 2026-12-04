@@ -18,10 +18,27 @@ class CapacityTestConnection extends TcpConnection
     public int $id = 1;
     public bool $json = true;
     public array $watchs = [];
+    public bool $allowSend = true;
+    public bool $closed = false;
+    public array $sent = [];
 
     public function __construct() {}
 
-    public function send(mixed $data, bool $raw = false): ?bool { return true; }
+    public function send(mixed $data, bool $raw = false): ?bool
+    {
+        if (!$this->allowSend) {
+            return false;
+        }
+
+        $this->sent[] = $data;
+
+        return true;
+    }
+
+    public function close(mixed $data = null, bool $raw = false): void
+    {
+        $this->closed = true;
+    }
 
     public function __destruct() {}
 }
@@ -94,5 +111,30 @@ $server->onMessage($connection, json_encode([
 ], JSON_THROW_ON_ERROR));
 $queues = $queuesProperty->getValue($server);
 expectCapacity($queues['audit']->pendingCount() === 1, 'Removing a queue must release capacity for a later enqueue.');
+
+$backpressureQueue = new localzet\Tunnel\Queue('backpressure');
+$blockedConsumer = new CapacityTestConnection();
+$blockedConsumer->id = 10;
+$blockedConsumer->allowSend = false;
+$backpressureQueue->addWatch($blockedConsumer);
+$backpressureQueue->addConsumer($blockedConsumer);
+$backpressureQueue->enqueue('retry-after-reconnect', 27);
+expectCapacity($blockedConsumer->closed, 'A consumer that rejects a queue write must be closed.');
+expectCapacity(
+    $backpressureQueue->pendingCount() === 1 && $backpressureQueue->pendingBytes() === 27,
+    'A failed socket write must retain the queue item and its capacity accounting.',
+);
+
+$reconnectedConsumer = new CapacityTestConnection();
+$reconnectedConsumer->id = 11;
+$backpressureQueue->addWatch($reconnectedConsumer);
+$backpressureQueue->addConsumer($reconnectedConsumer);
+expectCapacity(
+    $backpressureQueue->pendingCount() === 0
+        && $backpressureQueue->pendingBytes() === 0
+        && count($reconnectedConsumer->sent) === 1
+        && json_decode($reconnectedConsumer->sent[0], true)['data'] === 'retry-after-reconnect',
+    'A later consumer reservation must deliver the retained queue item.',
+);
 
 echo "Tunnel queue capacity checks passed.\n";

@@ -127,7 +127,12 @@ class Queue
             $connection = $this->consumer[$idx];
             unset($this->consumer[$idx]);
             $buffer = ['type' => 'queue', 'channel' => $this->name, 'data' => $item['data']];
-            $connection->send($connection->json ? json_encode($buffer) : serialize($buffer));
+            if ($connection->send($connection->json ? json_encode($buffer) : serialize($buffer)) === false) {
+                $this->queue->unshift($item);
+                $this->pendingBytes += $item['size'];
+                $connection->close();
+                break;
+            }
             if (count($this->consumer) == 0) {
                 break;
             }

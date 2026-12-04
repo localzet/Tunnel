@@ -12,7 +12,7 @@ Tunnel is a small TCP message broker for PHP applications built on Localzet Serv
 
 Version 4 targets Localzet Server 7 and PHP 8.1 or newer. Version 3 also targets Server 7; the older 2.x release line targets Server 4. Version 4 changes the serialized payload contract: PHP objects and recursive arrays are rejected by default. Applications that rely on object payloads must explicitly enable serialization on both peers and use a trusted, isolated network. Version 4 also caps queued request bytes at 32 MiB per broker process.
 
-Messages and queues are held in broker memory. Queues are not durable, and delivery is not acknowledged or retried. Each broker process holds at most 10,000 pending queue messages and 32 MiB of queued request bytes across all channels. An `enqueue` request that would exceed either limit is rejected as a whole, without an acknowledgement to the sender. The byte limit counts each queued copy by the size of its incoming frame. Run one broker process for a given channel namespace; multiple independent brokers do not share subscriptions or queue state.
+Messages and queues are held in broker memory. Queues are not durable and have no client acknowledgement. If the socket refuses a queue write, Tunnel keeps that item at the head of the in-memory queue, closes the slow connection, and makes the item available on a later reservation. Once Server accepts a write, Tunnel cannot tell whether the client application processed it; a process restart also loses queued items. Each broker process holds at most 10,000 pending queue messages and 32 MiB of queued request bytes across all channels. An `enqueue` request that would exceed either limit is rejected as a whole, without an acknowledgement to the sender. The byte limit counts each queued copy by the size of its incoming frame. Run one broker process for a given channel namespace; multiple independent brokers do not share subscriptions or queue state.
 
 By default, legacy PHP-serialized payloads may contain scalars and acyclic arrays only; PHP objects, including `__PHP_Incomplete_Class`, and recursive arrays are rejected by both server and client. JSON objects are decoded as associative arrays. To preserve PHP object payloads on a trusted, isolated network, enable object serialization on both ends: pass `allowObjectSerialization: true` as the third `Server` constructor argument and call `Client::allowObjectSerialization()` before connecting. Never enable it for untrusted peers.
 
@@ -57,6 +57,8 @@ Client::publish('orders', ['id' => 42]);
 ```
 
 `Client` uses Localzet Server's asynchronous connection and timer APIs. Call it from an application running under Server's event loop. For ordinary CLI programs, use a protocol-aware client or run the integration through Server; `Client` does not provide a synchronous standalone API.
+
+After reconnecting, the client restores event subscriptions and queue watches. `watch()` defaults to automatic reservation; if called with `autoReserve: false`, the application remains responsible for calling `reserve()`.
 
 The broker accepts JSON messages and the legacy PHP serialization format. New clients should use JSON-compatible scalar and array payloads. PHP object payloads and recursive arrays in the legacy format require the explicit trusted-network opt-in described above.
 

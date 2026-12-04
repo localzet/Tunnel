@@ -58,6 +58,8 @@ class Client
     /** @var int|null */
     protected static ?int $reconnectTimer = null;
 
+    protected static bool $isReconnecting = false;
+
     /** @var int|null */
     protected static ?int $pingTimer = null;
 
@@ -66,6 +68,9 @@ class Client
 
     /** @var callable[] */
     protected static array $queues = [];
+
+    /** @var array<string, bool> */
+    protected static array $autoReserveQueues = [];
 
     /** @var bool */
     protected static bool $isServerEnv = true;
@@ -222,6 +227,7 @@ class Client
             echo "Предупреждение: Соединение закрыто, попытка переподключения\n";
         }, persistent: false);
         self::$connection = null;
+        self::$isReconnecting = true;
         self::clearTimer();
         self::$reconnectTimer = Timer::add(1, [self::class, 'connect'], [self::$socketName]);
         if (self::$onClose) {
@@ -239,6 +245,23 @@ class Client
         if ($all_event_names) {
             self::subscribe($all_event_names);
         }
+
+        $queueNames = array_keys(self::$queues);
+        if (self::$isReconnecting && $queueNames) {
+            self::send([
+                'type' => 'watch',
+                'channels' => $queueNames,
+            ]);
+
+            foreach ($queueNames as $queueName) {
+                if (self::$autoReserveQueues[$queueName] ?? false) {
+                    self::reserve();
+                    break;
+                }
+            }
+        }
+        self::$isReconnecting = false;
+
         self::clearTimer();
 
         if (self::$onConnect) {
@@ -365,6 +388,7 @@ class Client
 
         foreach ($channels as $channel) {
             self::$queues[$channel] = $callback;
+            self::$autoReserveQueues[$channel] = $autoReserve;
         }
 
         if ($autoReserve) {
@@ -387,6 +411,7 @@ class Client
             if (isset(self::$queues[$channel])) {
                 unset(self::$queues[$channel]);
             }
+            unset(self::$autoReserveQueues[$channel]);
         }
     }
 
