@@ -39,6 +39,9 @@ use Throwable;
  */
 class Client
 {
+    private const MAX_MESSAGE_BYTES = 1024 * 1024;
+    private const MAX_MESSAGE_DEPTH = 64;
+
     protected static bool $allowObjectSerialization = false;
     /** @var callable */
     public static $onMessage = null;
@@ -158,12 +161,12 @@ class Client
     public static function onMessage(ConnectionInterface $connection, mixed $request): void
     {
         self::$debug && LocalzetServer::log('onMessage: received response.');
-        if (!$request) {
+        if (!is_string($request) || $request === '' || strlen($request) > self::MAX_MESSAGE_BYTES) {
             return;
         }
 
         try {
-            $data = json_decode($request, true, 512, JSON_THROW_ON_ERROR);
+            $data = json_decode($request, true, self::MAX_MESSAGE_DEPTH, JSON_THROW_ON_ERROR);
             self::$connection->json = true;
         } catch (Throwable $exception) {
             $data = null;
@@ -171,7 +174,10 @@ class Client
 
         if (!is_array($data)) {
             try {
-                $data = @unserialize($request, ['allowed_classes' => self::$allowObjectSerialization]);
+                $data = @unserialize($request, [
+                    'allowed_classes' => self::$allowObjectSerialization,
+                    'max_depth' => self::MAX_MESSAGE_DEPTH,
+                ]);
                 self::$connection->json = false;
             } catch (Throwable $exception) {
                 self::$debug && LocalzetServer::log('Malformed serialized response; ignored.');
@@ -426,7 +432,7 @@ class Client
 
         self::assertSupportedPayload($data);
         self::connect(self::$socketName);
-        self::$connection->send(self::$connection->json ? json_encode($data) : serialize($data));
+        self::$connection->send(self::encodeMessage($data));
     }
 
     /**
@@ -437,7 +443,7 @@ class Client
     {
         self::assertSupportedPayload($data);
         self::connect(self::$socketName);
-        $body = self::$connection->json ? json_encode($data) : serialize($data);
+        $body = self::encodeMessage($data);
         if (self::$isServerEnv) {
             self::$connection->send($body);
         } else {
@@ -455,5 +461,15 @@ class Client
         ) {
             throw new \InvalidArgumentException('Tunnel payload must contain only scalars and acyclic arrays.');
         }
+    }
+
+    private static function encodeMessage(array $data): string
+    {
+        $body = self::$connection->json ? json_encode($data) : serialize($data);
+        if (!is_string($body) || strlen($body) > self::MAX_MESSAGE_BYTES) {
+            throw new \InvalidArgumentException('Tunnel messages must not exceed 1 MiB.');
+        }
+
+        return $body;
     }
 }
