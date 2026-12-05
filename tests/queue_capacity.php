@@ -36,6 +36,31 @@ function expectCapacity(bool $condition, string $message): void
 $server = new Server();
 $queuesProperty = new ReflectionProperty(Server::class, 'queues');
 $connection = new CapacityTestConnection();
+$messageLimit = (new ReflectionClass(Server::class))->getReflectionConstant('MAX_MESSAGE_BYTES')->getValue();
+$deepJson = str_repeat('[', 65) . '0' . str_repeat(']', 65);
+$server->onMessage($connection, json_encode([
+    'type' => 'enqueue', 'channels' => ['oversized'], 'data' => str_repeat('x', $messageLimit),
+], JSON_THROW_ON_ERROR));
+$server->onMessage(
+    $connection,
+    '{"type":"enqueue","channels":["too-deep-json"],"data":' . $deepJson . '}',
+);
+$deepSerializedValue = 'leaf';
+for ($i = 0; $i < 65; $i++) {
+    $deepSerializedValue = [$deepSerializedValue];
+}
+$server->onMessage($connection, serialize([
+    'type' => 'enqueue', 'channels' => ['too-deep-serialized'], 'data' => $deepSerializedValue,
+]));
+$queues = $queuesProperty->getValue($server);
+expectCapacity(
+    !isset($queues['oversized'])
+        && !isset($queues['too-deep-json'])
+        && !isset($queues['too-deep-serialized']),
+    'Oversized and excessively nested requests must be rejected before they can create queues.',
+);
+
+$connection = new CapacityTestConnection();
 $connection->id = 1;
 
 for ($i = 0; $i < 10_000; $i++) {
@@ -48,7 +73,7 @@ for ($i = 0; $i < 10_000; $i++) {
 
 $queues = $queuesProperty->getValue($server);
 $jobs = $queues['jobs'];
-expectCapacity($jobs->pendingCount() === 10_000, 'The queue should accept exactly 10,000 pending messages.');
+expectCapacity($jobs->pendingCount() === 10_000, 'The queue should accept exactly 10,000 pending messages; got ' . $jobs->pendingCount() . '.');
 $server->onMessage($connection, json_encode([
     'type' => 'enqueue',
     'channels' => ['audit'],

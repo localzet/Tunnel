@@ -10,7 +10,7 @@ Tunnel is a small TCP message broker for PHP applications built on Localzet Serv
 
 ## Compatibility
 
-Current release: `4.0.3`. It requires Localzet Server 7.2.3 or newer within the 7.x series, and PHP 8.1 or newer. Version 3 also targets Server 7; the older 2.x release line targets Server 4. Version 4 changes the serialized payload contract: PHP objects and recursive arrays are rejected by default. Applications that rely on object payloads must explicitly enable serialization on both peers and use a trusted, isolated network. Version 4 also caps queued request bytes at 32 MiB per broker process.
+Current release: `4.0.3`. It requires Localzet Server 7.2.3 or newer within the 7.x series, and PHP 8.1 or newer. Version 3 also targets Server 7; the older 2.x release line targets Server 4. Version 4 changes the serialized payload contract: PHP objects and recursive arrays are rejected by default. Applications that rely on object payloads must explicitly enable serialization on both peers and use a trusted, isolated network. Each message is limited to 1 MiB and 64 nested levels; the client rejects oversized outgoing messages and both peers reject oversized or excessively nested incoming messages before decoding. Version 4 also caps queued request bytes at 32 MiB per broker process.
 
 Messages and queues are held in broker memory. Queues are not durable, and delivery is not acknowledged or retried. Each broker process holds at most 10,000 pending queue messages and 32 MiB of queued request bytes across all channels. An `enqueue` request that would exceed either limit is rejected as a whole, without an acknowledgement to the sender. The byte limit counts each queued copy by the size of its incoming frame. Run one broker process for a given channel namespace; multiple independent brokers do not share subscriptions or queue state.
 
@@ -64,6 +64,7 @@ The broker accepts JSON messages and the legacy PHP serialization format. New cl
 
 - `publish` sends one event to every subscriber; `publishLoop` sends it to one subscriber in rotation.
 - `watch` plus `reserve` consumes queued items in memory. A process restart loses queued items.
+- Each message is limited to 1 MiB and 64 nested levels; larger or deeper frames are rejected before decoding.
 - There is no authentication, TLS, persistence, delivery acknowledgement, replay, or cross-broker replication.
 - Keep the broker on a trusted network. The listener protocol itself does not authorize channels or clients.
 
@@ -76,7 +77,7 @@ composer run check
 composer audit
 ```
 
-The integration test starts a local broker and checks publish, queue delivery, malformed input and disabled object deserialization. It does not establish production readiness or test multi-host deployment.
+The integration test starts a local broker and checks publish, queue delivery, malformed and oversized input, nesting limits, and disabled object deserialization. It does not establish production readiness or test multi-host deployment.
 
 [Historical usage notes](docs/legacy-readme.md) need verification against the current API.
 

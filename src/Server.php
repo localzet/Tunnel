@@ -34,6 +34,8 @@ use Throwable;
 
 class Server extends ServerAbstract
 {
+    private const MAX_MESSAGE_BYTES = 1024 * 1024;
+    private const MAX_MESSAGE_DEPTH = 64;
     private const MAX_QUEUED_MESSAGES = 10_000;
     private const MAX_QUEUED_BYTES = 32 * 1024 * 1024;
 
@@ -104,12 +106,12 @@ class Server extends ServerAbstract
     public function onMessage(ConnectionInterface &$connection, mixed $request): void
     {
         $this->debug && LocalzetServer::log('onMessage: received request.');
-        if (!$request) {
+        if (!is_string($request) || $request === '' || strlen($request) > self::MAX_MESSAGE_BYTES) {
             return;
         }
 
         try {
-            $data = json_decode($request, true, 512, JSON_THROW_ON_ERROR);
+            $data = json_decode($request, true, self::MAX_MESSAGE_DEPTH, JSON_THROW_ON_ERROR);
             $connection->json = true;
         } catch (Throwable $exception) {
             $data = null;
@@ -117,7 +119,10 @@ class Server extends ServerAbstract
 
         if (!is_array($data)) {
             try {
-                $data = @unserialize($request, ['allowed_classes' => $this->allowObjectSerialization]);
+                $data = @unserialize($request, [
+                    'allowed_classes' => $this->allowObjectSerialization,
+                    'max_depth' => self::MAX_MESSAGE_DEPTH,
+                ]);
                 $connection->json = false;
             } catch (Throwable $exception) {
                 $this->debug && LocalzetServer::log('Malformed serialized request; ignored.');
