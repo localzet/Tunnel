@@ -128,6 +128,23 @@ $clientConnection = new TunnelClientProbe();
 $clientConnectionProperty = new ReflectionProperty(Client::class, 'connection');
 $clientConnectionProperty->setAccessible(true);
 $clientConnectionProperty->setValue(null, $clientConnection);
+$clientConnection->json = true;
+Client::onMessage($clientConnection, str_repeat('x', 1024 * 1024 + 1));
+$deepJson = str_repeat('[', 65) . '0' . str_repeat(']', 65);
+Client::onMessage($clientConnection, '{"type":"event","channel":"deep","data":' . $deepJson . '}');
+expect($callbackMessages === [], 'Tunnel client must reject oversized and excessively nested responses.');
+$oversizedSendRejected = false;
+try {
+    $sendAnyway->invoke(null, [
+        'type' => 'publish',
+        'channels' => ['security'],
+        'data' => str_repeat('x', 1024 * 1024),
+    ]);
+} catch (InvalidArgumentException) {
+    $oversizedSendRejected = true;
+}
+expect($oversizedSendRejected && $clientConnection->sent === [], 'Tunnel client must reject outbound messages above 1 MiB.');
+$clientConnection->json = false;
 $untrustedClientPayload = serialize([
     'type' => 'event',
     'channel' => 'security',
